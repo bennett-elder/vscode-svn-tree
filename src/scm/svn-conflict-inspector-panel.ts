@@ -8,6 +8,7 @@ import type {
     ConflictInspectorView,
 } from "./svn-conflict-inspector-types";
 import type { SvnRepository } from "./svn-repository";
+import { getNonce } from "../webview-security";
 
 function escapeHtml(value: string): string {
     return value
@@ -16,16 +17,6 @@ function escapeHtml(value: string): string {
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#39;");
-}
-
-function getNonce(): string {
-    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let value = "";
-    for (let index = 0; index < 32; index += 1) {
-        value += alphabet[Math.floor(Math.random() * alphabet.length)];
-    }
-
-    return value;
 }
 
 type ConflictInspectorRequestMessage =

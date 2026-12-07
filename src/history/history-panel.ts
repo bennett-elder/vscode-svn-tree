@@ -8,6 +8,7 @@ import { normalizeHistoryFilters } from "../history/history-utils";
 import type { SvnRepository } from "../scm/svn-repository";
 import type { SvnHistoryFilters, SvnLogPathChange } from "../svn/svn-types";
 import { getDisplayLocale, getI18n } from "../vscode-i18n";
+import { getNonce, serializeForInlineScript } from "../webview-security";
 
 function escapeHtml(value: string): string {
     return value
@@ -16,15 +17,6 @@ function escapeHtml(value: string): string {
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#39;");
-}
-
-function getNonce(): string {
-    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let value = "";
-    for (let index = 0; index < 32; index += 1) {
-        value += alphabet[Math.floor(Math.random() * alphabet.length)];
-    }
-    return value;
 }
 
 function isSvnLogPathAction(value: unknown): value is SvnLogPathChange["action"] {
@@ -513,11 +505,11 @@ export class HistoryPanel implements vscode.Disposable {
     <div id="root"></div>
     <script nonce="${nonce}">
       window.__SVN_HISTORY_BOOTSTRAP__ = {
-        repositoryLabel: ${JSON.stringify(scope.label)},
-        rootPath: ${JSON.stringify(repository.rootPath)},
-        focusedRepositoryPath: ${JSON.stringify(scope.focusedRepositoryPath)},
-        locale: ${JSON.stringify(locale as SupportedLocale)},
-        platform: ${JSON.stringify(normalizeFileManagerPlatform(process.platform))}
+        repositoryLabel: ${serializeForInlineScript(scope.label)},
+        rootPath: ${serializeForInlineScript(repository.rootPath)},
+        focusedRepositoryPath: ${serializeForInlineScript(scope.focusedRepositoryPath)},
+        locale: ${serializeForInlineScript(locale as SupportedLocale)},
+        platform: ${serializeForInlineScript(normalizeFileManagerPlatform(process.platform))}
       };
     </script>
     <script src="${appScriptUri}"></script>

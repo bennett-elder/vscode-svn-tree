@@ -13,6 +13,7 @@ import type {
     RevisionGraphResponseMessage,
 } from "./revision-graph-types";
 import { buildRevisionGraphSummary } from "./revision-graph-utils";
+import { getNonce, serializeForInlineScript } from "../webview-security";
 
 function escapeHtml(value: string): string {
     return value
@@ -21,15 +22,6 @@ function escapeHtml(value: string): string {
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#39;");
-}
-
-function getNonce(): string {
-    const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let value = "";
-    for (let index = 0; index < 32; index += 1) {
-        value += alphabet[Math.floor(Math.random() * alphabet.length)];
-    }
-    return value;
 }
 
 interface RevisionGraphScope {
@@ -371,8 +363,8 @@ export class RevisionGraphPanel implements vscode.Disposable {
     <div id="root"></div>
     <script nonce="${nonce}">
       window.__SVN_REVISION_GRAPH_BOOTSTRAP__ = {
-        scopeLabel: ${JSON.stringify(scope.label)},
-        locale: ${JSON.stringify(locale as SupportedLocale)}
+        scopeLabel: ${serializeForInlineScript(scope.label)},
+        locale: ${serializeForInlineScript(locale as SupportedLocale)}
       };
     </script>
     <script src="${appScriptUri}"></script>

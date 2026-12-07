@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { getNonce, serializeForInlineScript } from "../webview-security";
 
 interface IgnoreEditorPanelStrings {
     readonly heading: string;
@@ -147,15 +148,20 @@ export class SvnIgnoreEditorPanel implements vscode.Disposable {
     }
 
     private renderHtml(context: IgnoreEditorPanelContext): string {
-        const bootstrap = JSON.stringify({
+        const bootstrap = serializeForInlineScript({
             strings: context.strings,
             state: context.initialState,
         });
+        const nonce = getNonce();
 
         return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
         :root {
@@ -385,7 +391,7 @@ export class SvnIgnoreEditorPanel implements vscode.Disposable {
             <textarea id="editor" spellcheck="false"></textarea>
         </div>
     </main>
-    <script>
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
         const bootstrap = ${bootstrap};
         const strings = bootstrap.strings;

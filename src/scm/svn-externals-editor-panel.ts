@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { ParsedSvnExternalDefinitions, SvnExternalDefinition } from "./svn-externals-utils";
+import { getNonce, serializeForInlineScript } from "../webview-security";
 
 interface ExternalsEditorPanelStrings {
     readonly heading: string;
@@ -174,15 +175,20 @@ export class SvnExternalsEditorPanel implements vscode.Disposable {
     }
 
     private renderHtml(context: ExternalsEditorPanelContext): string {
-        const bootstrap = JSON.stringify({
+        const bootstrap = serializeForInlineScript({
             strings: context.strings,
             state: context.initialState,
         });
+        const nonce = getNonce();
 
         return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
         :root {
@@ -501,7 +507,7 @@ export class SvnExternalsEditorPanel implements vscode.Disposable {
             </section>
         </div>
     </main>
-    <script>
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
         const bootstrap = ${bootstrap};
         const strings = bootstrap.strings;
