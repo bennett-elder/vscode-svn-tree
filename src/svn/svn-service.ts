@@ -14,9 +14,15 @@ import {
     parseListXml,
     parseLogXml,
     parseNodeInfoXml,
+    parseGlobalIgnoresXml,
     parsePropertyListXml,
     parseStatusXml,
 } from "./svn-xml-parser";
+import { resolveStatusKinds } from "./svn-status-kinds";
+import {
+    expandUnversionedFolders,
+    SVN_DEFAULT_GLOBAL_IGNORES,
+} from "./svn-unversioned-contents";
 import type {
     SvnConflictAcceptOption,
     SvnCheckoutOptions,
@@ -129,7 +135,51 @@ export class SvnService {
         args.push(".");
 
         const { stdout } = await this.run(args, { cwd: rootPath });
-        return parseStatusXml(stdout, rootPath);
+        const entries = await resolveStatusKinds(
+            parseStatusXml(stdout, rootPath),
+            async (absolutePath) => {
+                try {
+                    const stats = await nodeFs.stat(absolutePath);
+                    return stats.isDirectory() ? "dir" : "file";
+                } catch {
+                    return undefined;
+                }
+            }
+        );
+
+        const ignoresByParent = new Map<string, Promise<string[]>>();
+        return expandUnversionedFolders(rootPath, entries, {
+            readDirectory: async (absolutePath) =>
+                (await nodeFs.readdir(absolutePath, { withFileTypes: true })).map((dirent) => ({
+                    name: dirent.name,
+                    kind: dirent.isDirectory() ? ("dir" as const) : ("file" as const),
+                })),
+            ignorePatternsFor: (folder) => {
+                const parent = nodePath.dirname(folder.absolutePath);
+                let patterns = ignoresByParent.get(parent);
+                if (!patterns) {
+                    patterns = this.getInheritedGlobalIgnores(parent).then((inherited) => [
+                        ...SVN_DEFAULT_GLOBAL_IGNORES,
+                        ...inherited,
+                    ]);
+                    ignoresByParent.set(parent, patterns);
+                }
+                return patterns;
+            },
+        });
+    }
+
+    /** svn:global-ignores set on a versioned folder or inherited from its ancestors. */
+    private async getInheritedGlobalIgnores(versionedFolder: string): Promise<string[]> {
+        try {
+            const { stdout } = await this.run(
+                ["propget", "svn:global-ignores", "--show-inherited-props", "--xml", versionedFolder],
+                { quiet: true }
+            );
+            return parseGlobalIgnoresXml(stdout);
+        } catch {
+            return [];
+        }
     }
 
     public async getLog(
@@ -317,7 +367,12 @@ export class SvnService {
 
     public async commit(rootPath: string, message: string, paths?: string[]): Promise<void> {
         const targets = this.toRelativeTargets(rootPath, paths);
-        const args = ["commit", "-m", message, ...targets];
+        // With explicit paths, commit exactly those nodes. Without --depth empty,
+        // a selected directory (e.g. one with only a property change) would also
+        // commit every change beneath it, ignoring the user's selection.
+        // svn still commits a directory deletion as a whole at depth empty.
+        const depthArgs = paths && paths.length > 0 ? ["--depth", "empty"] : [];
+        const args = ["commit", ...depthArgs, "-m", message, ...targets];
         await this.runWithoutOutput(args, { cwd: rootPath });
     }
 
@@ -639,8 +694,11 @@ export class SvnService {
         }
     }
 
-    public async getProperties(target: string): Promise<SvnPropertyEntry[]> {
-        const { stdout } = await this.run(["proplist", "--xml", "-v", target], { quiet: true });
+    public async getProperties(target: string, revision?: string): Promise<SvnPropertyEntry[]> {
+        const revisionArgs = revision ? ["-r", revision] : [];
+        const { stdout } = await this.run(["proplist", "--xml", "-v", ...revisionArgs, target], {
+            quiet: true,
+        });
         return parsePropertyListXml(stdout);
     }
 

@@ -1,8 +1,14 @@
 import * as vscode from "vscode";
+import { formatPropertyEntries } from "../scm/svn-property-utils";
 import { getI18n } from "../vscode-i18n";
 import { SvnService } from "./svn-service";
 
-type SvnContentSource = "empty" | "svn";
+/**
+ * empty: no content. svn: file text at a revision (svn cat).
+ * props: a node's properties at a revision, or in the working copy when no
+ * revision is given (svn proplist), so files and folders can show property diffs.
+ */
+type SvnContentSource = "empty" | "props" | "svn";
 
 interface SvnContentDescriptor {
     label: string;
@@ -22,6 +28,25 @@ export class SvnContentProvider implements vscode.TextDocumentContentProvider {
 
         if (descriptor.source === "empty") {
             return Promise.resolve("");
+        }
+
+        if (descriptor.source === "props") {
+            if (!descriptor.target) {
+                return Promise.resolve(i18n.t("missingDiffMetadata"));
+            }
+
+            return this.svnService
+                .getProperties(descriptor.target, descriptor.revision)
+                .then((properties) =>
+                    formatPropertyEntries(
+                        [...properties].sort((left, right) => left.name.localeCompare(right.name)),
+                        ""
+                    ).join("\n")
+                )
+                .catch((error: unknown) => {
+                    const message = error instanceof Error ? error.message : String(error);
+                    return i18n.t("unableLoadSvnContent", { message });
+                });
         }
 
         if (!descriptor.target || !descriptor.revision) {

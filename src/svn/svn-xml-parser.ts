@@ -6,6 +6,7 @@ import type {
     SvnNodeInfo,
     SvnNodeKind,
     SvnPropertyEntry,
+    SvnPropertyStatus,
     SvnRepositoryListEntry,
     SvnStatusEntry,
     SvnWorkingCopyInfo,
@@ -64,6 +65,14 @@ function toWorkingCopyStatus(value: unknown): SvnWorkingCopyStatus {
     }
 
     return "none";
+}
+
+function toPropertyStatus(value: unknown): SvnPropertyStatus | undefined {
+    if (value === "conflicted" || value === "modified" || value === "none" || value === "normal") {
+        return value;
+    }
+
+    return undefined;
 }
 
 function toRepositoryStatus(value: unknown): SvnRepositoryStatus | undefined {
@@ -175,6 +184,7 @@ export function parseStatusXml(xml: string, rootPath: string): SvnStatusEntry[] 
         kind?: string;
         "wc-status"?: {
             item?: string;
+            props?: string;
             revision?: string;
             commit?: {
                 revision?: string;
@@ -219,6 +229,7 @@ export function parseStatusXml(xml: string, rootPath: string): SvnStatusEntry[] 
                 relativePath,
                 kind: toNodeKind(entry.kind),
                 wcStatus,
+                propStatus: toPropertyStatus(entry["wc-status"]?.props),
                 changelist,
                 reposStatus,
                 revision: asString(entry["wc-status"]?.revision) || undefined,
@@ -307,6 +318,31 @@ export function parsePropertyListXml(xml: string): SvnPropertyEntry[] {
             value: asString(property["#text"]).replace(/\r\n/g, "\n"),
         }))
     );
+}
+
+/**
+ * Patterns from `svn propget svn:global-ignores --show-inherited-props --xml <dir>`:
+ * the directory's own value (<property>) plus values inherited from versioned
+ * ancestors (<inherited_property>). Like svn, values split on line breaks only,
+ * so "*.log node_modules" on one line is a single pattern.
+ */
+export function parseGlobalIgnoresXml(xml: string): string[] {
+    type PropertyNode = { name?: string; "#text"?: string };
+    const parsed = xmlParser.parse(xml) as {
+        properties?: {
+            target?: MaybeArray<{
+                property?: MaybeArray<PropertyNode>;
+                inherited_property?: MaybeArray<PropertyNode>;
+            }>;
+        };
+    };
+
+    return asArray(parsed.properties?.target)
+        .flatMap((target) => [...asArray(target.inherited_property), ...asArray(target.property)])
+        .filter((property) => property.name === "svn:global-ignores")
+        .flatMap((property) => asString(property["#text"]).split(/\r\n|\r|\n/))
+        .map((pattern) => pattern.trim())
+        .filter((pattern) => pattern.length > 0);
 }
 
 export function parseListXml(xml: string): SvnRepositoryListEntry[] {

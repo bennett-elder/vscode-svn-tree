@@ -3,8 +3,28 @@ import * as vscode from "vscode";
 import { getI18n } from "../vscode-i18n";
 import type { SvnRepository } from "./svn-repository";
 import type { SvnStatusEntry } from "../svn/svn-types";
+import { getEffectiveWcStatus, hasPropertyChanges } from "./svn-repository-status-utils";
+
+/**
+ * A folder has no text to compare. Unless its properties changed (which opens
+ * a property diff), clicking it should do nothing rather than error.
+ */
+function hasNothingToCompare(status: SvnStatusEntry): boolean {
+    return status.kind === "dir" && !hasPropertyChanges(status);
+}
 
 export type ScmResourceKind = "change" | "remote-change";
+
+/**
+ * Context values of unversioned rows. "svn-unversioned-nested" marks entries
+ * listed from inside an unversioned folder: they support add/delete/rename but
+ * not ignore, since their parent folder cannot hold svn:ignore.
+ */
+export const UNVERSIONED_CONTEXT_VALUES = ["svn-unversioned", "svn-unversioned-nested"] as const;
+
+export function isUnversionedContextValue(contextValue: string | undefined): boolean {
+    return (UNVERSIONED_CONTEXT_VALUES as readonly string[]).includes(contextValue ?? "");
+}
 
 function toColor(
     kind: ScmResourceKind,
@@ -37,13 +57,20 @@ function toColor(
 function toIcon(
     kind: ScmResourceKind,
     status: string | undefined,
-    conflictArtifact: boolean | undefined
+    conflictArtifact: boolean | undefined,
+    isDirectory = false
 ): vscode.ThemeIcon {
     if (conflictArtifact) {
         return new vscode.ThemeIcon(
             "warning",
             toColor(kind, status, conflictArtifact)
         );
+    }
+
+    // The row's left icon always comes from the file icon theme, which draws
+    // every change as a file. Mark folders here instead, in the status color.
+    if (isDirectory && status !== "conflicted") {
+        return new vscode.ThemeIcon("folder", toColor(kind, status, conflictArtifact));
     }
 
     if (status === "added" || status === "unversioned") {
@@ -78,11 +105,14 @@ export class ScmResource implements vscode.SourceControlResourceState {
     ) {
         const i18n = getI18n();
         this.resourceUri = vscode.Uri.file(status.absolutePath);
-        this.command = {
-            command: "svn-tree.open-diff",
-            title: i18n.t("openDiff"),
-            arguments: [this],
-        };
+        this.command =
+            kind === "change" && hasNothingToCompare(status)
+                ? undefined
+                : {
+                      command: "svn-tree.open-diff",
+                      title: i18n.t("openDiff"),
+                      arguments: [this],
+                  };
         this.contextValue =
             kind === "remote-change"
                 ? "svn-remote-change"
@@ -91,7 +121,9 @@ export class ScmResource implements vscode.SourceControlResourceState {
                   : status.wcStatus === "conflicted"
                     ? "svn-conflict"
                     : status.wcStatus === "unversioned"
-                      ? "svn-unversioned"
+                      ? status.unversionedRoot
+                          ? "svn-unversioned-nested"
+                          : "svn-unversioned"
                       : "svn-change";
         this.decorations = {
             strikeThrough: status.wcStatus === "deleted" || status.reposStatus === "deleted",
@@ -99,8 +131,9 @@ export class ScmResource implements vscode.SourceControlResourceState {
             tooltip: this.tooltip,
             iconPath: toIcon(
                 kind,
-                kind === "remote-change" ? status.reposStatus : status.wcStatus,
-                status.conflictArtifact
+                kind === "remote-change" ? status.reposStatus : getEffectiveWcStatus(status),
+                status.conflictArtifact,
+                status.kind === "dir"
             ),
         };
     }
@@ -118,7 +151,7 @@ export class ScmResource implements vscode.SourceControlResourceState {
                 status: i18n.formatSvnStatus(
                     this.kind === "remote-change"
                         ? this.status.reposStatus ?? "none"
-                        : this.status.wcStatus
+                        : getEffectiveWcStatus(this.status)
                 ),
             }),
         ];
@@ -131,6 +164,28 @@ export class ScmResource implements vscode.SourceControlResourceState {
             segments.push(
                 i18n.t("committedRevisionLabel", {
                     revision: this.status.committedRevision,
+                })
+            );
+        }
+
+        if (this.kind === "change" && hasNothingToCompare(this.status)) {
+            segments.push(i18n.t("folderNoDiffTooltip"));
+        }
+
+        if (this.status.unversionedFolderContents === "empty") {
+            segments.push(i18n.t("emptyFolderTooltip"));
+        } else if (this.status.unversionedFolderContents === "all-ignored") {
+            segments.push(i18n.t("allContentsIgnoredTooltip"));
+        }
+
+        if (this.status.unversionedContentsTruncated) {
+            segments.push(i18n.t("unversionedContentsTruncatedTooltip"));
+        }
+
+        if (this.status.unversionedRoot) {
+            segments.push(
+                i18n.t("insideUnversionedFolderTooltip", {
+                    path: nodePath.relative(this.repository.rootPath, this.status.unversionedRoot),
                 })
             );
         }

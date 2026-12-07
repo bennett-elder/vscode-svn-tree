@@ -19,7 +19,11 @@ import {
 } from "./quick-pick-action-utils";
 import { SvnContentProvider } from "../svn/svn-content-provider";
 import { SvnService } from "../svn/svn-service";
-import { ScmResource } from "./scm-resource";
+import {
+    isUnversionedContextValue,
+    ScmResource,
+    UNVERSIONED_CONTEXT_VALUES,
+} from "./scm-resource";
 import { SvnConflictInspectorPanel } from "./svn-conflict-inspector-panel";
 import { SvnInlineBlameController } from "./svn-inline-blame-controller";
 import { SvnInspectorPanel } from "./svn-inspector-panel";
@@ -387,6 +391,18 @@ export class SvnRepositoryManager implements vscode.Disposable {
             {
                 command: "svn-tree.delete-resource",
                 run: (arg) => this.deleteResource(arg),
+            },
+            {
+                command: "svn-tree.add-unversioned-root-folder",
+                run: (arg) => this.addUnversionedRootFolder(arg),
+            },
+            {
+                command: "svn-tree.delete-unversioned-root-folder",
+                run: (arg) => this.deleteUnversionedRootFolder(arg),
+            },
+            {
+                command: "svn-tree.ignore-unversioned-root-folder",
+                run: (arg) => this.ignoreUnversionedRootFolder(arg),
             },
             {
                 command: "svn-tree.rename-path",
@@ -1821,8 +1837,135 @@ export class SvnRepositoryManager implements vscode.Disposable {
         await this.runForRepository(arg, (repository) => repository.applyPatchToWorkingCopy());
     }
 
+    /**
+     * Rows listed from inside an unversioned folder act on that top-level
+     * folder (the one `svn status` reported, e.g. "tmp"), never on their
+     * immediate parent: only the top-level folder has a versioned parent that
+     * can hold svn:ignore. Each action names the folder before running.
+     */
+    private getUnversionedRootTargets(
+        arg: unknown
+    ): { repository: SvnRepository; rootPath: string; label: string }[] {
+        const targets = new Map<string, { repository: SvnRepository; rootPath: string; label: string }>();
+        for (const resource of this.getSelectedResources(arg, ["svn-unversioned-nested"])) {
+            const rootPath = resource.status.unversionedRoot;
+            if (rootPath && !targets.has(rootPath)) {
+                targets.set(rootPath, {
+                    repository: resource.repository,
+                    rootPath,
+                    label: nodePath.relative(resource.repository.rootPath, rootPath),
+                });
+            }
+        }
+        return [...targets.values()];
+    }
+
+    private formatUnversionedRootLabel(targets: readonly { label: string }[]): string {
+        return targets.length === 1
+            ? targets[0].label
+            : targets.map((target) => target.label).join(", ");
+    }
+
+    private async addUnversionedRootFolder(arg: unknown): Promise<void> {
+        const targets = this.getUnversionedRootTargets(arg);
+        if (targets.length === 0) {
+            return;
+        }
+
+        const i18n = getI18n();
+        const confirmed = await this.confirmModalAction({
+            message: i18n.t("addUnversionedRootFolderWarning", {
+                path: this.formatUnversionedRootLabel(targets),
+            }),
+            buttonLabel: i18n.t("addButton"),
+            detail: i18n.t("addUnversionedRootFolderDetail"),
+        });
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            for (const target of targets) {
+                await target.repository.add([target.rootPath]);
+            }
+        } catch (error) {
+            this.showError(error);
+        }
+    }
+
+    private async ignoreUnversionedRootFolder(arg: unknown): Promise<void> {
+        const targets = this.getUnversionedRootTargets(arg);
+        if (targets.length === 0) {
+            return;
+        }
+
+        const i18n = getI18n();
+        const first = targets[0];
+        const parentLabel =
+            nodePath.relative(first.repository.rootPath, nodePath.dirname(first.rootPath)) || ".";
+        const confirmed = await this.confirmModalAction({
+            message: i18n.t("ignoreUnversionedRootFolderWarning", {
+                path: this.formatUnversionedRootLabel(targets),
+            }),
+            buttonLabel: i18n.t("ignoreButton"),
+            detail:
+                targets.length === 1
+                    ? i18n.t("ignoreUnversionedRootFolderDetail", {
+                          name: nodePath.basename(first.rootPath),
+                          parent: parentLabel,
+                      })
+                    : undefined,
+        });
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            for (const target of targets) {
+                await target.repository.ignoreWorkingCopyPath(target.rootPath);
+            }
+        } catch (error) {
+            this.showError(error);
+        }
+    }
+
+    private async deleteUnversionedRootFolder(arg: unknown): Promise<void> {
+        const targets = this.getUnversionedRootTargets(arg);
+        if (targets.length === 0) {
+            return;
+        }
+
+        const i18n = getI18n();
+        const confirmed = await this.confirmModalAction({
+            message: i18n.t("deleteResourceWarning", {
+                path: this.formatUnversionedRootLabel(targets),
+            }),
+            buttonLabel: i18n.t("deleteButton"),
+            detail: i18n.t("deleteUnversionedResourceDetail"),
+        });
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            const repositories = new Set<SvnRepository>();
+            for (const target of targets) {
+                await vscode.workspace.fs.delete(vscode.Uri.file(target.rootPath), {
+                    recursive: true,
+                    useTrash: true,
+                });
+                repositories.add(target.repository);
+            }
+            for (const repository of repositories) {
+                await repository.refresh();
+            }
+        } catch (error) {
+            this.showError(error);
+        }
+    }
+
     private async deleteResource(arg: unknown): Promise<void> {
-        const resources = this.getSelectedResources(arg, ["svn-change", "svn-unversioned"]);
+        const resources = this.getSelectedResources(arg, ["svn-change", ...UNVERSIONED_CONTEXT_VALUES]);
         if (resources.length === 0) {
             return;
         }
@@ -1835,8 +1978,8 @@ export class SvnRepositoryManager implements vscode.Disposable {
         const hasVersionedResources = resources.some(
             (resource) => resource.contextValue === "svn-change"
         );
-        const hasUnversionedResources = resources.some(
-            (resource) => resource.contextValue === "svn-unversioned"
+        const hasUnversionedResources = resources.some((resource) =>
+            isUnversionedContextValue(resource.contextValue)
         );
         const detail = hasVersionedResources
             ? hasUnversionedResources
@@ -2659,7 +2802,9 @@ export class SvnRepositoryManager implements vscode.Disposable {
             const partitioned = partitionDeleteTargets(
                 repositoryResources.map((resource) => ({
                     absolutePath: resource.status.absolutePath,
-                    kind: resource.contextValue === "svn-unversioned" ? "unversioned" : "versioned",
+                    kind: isUnversionedContextValue(resource.contextValue)
+                        ? "unversioned"
+                        : "versioned",
                 }))
             );
 
@@ -2740,7 +2885,7 @@ export class SvnRepositoryManager implements vscode.Disposable {
             return nodeInfo;
         }
 
-        if (target.resource && target.resource.contextValue !== "svn-unversioned") {
+        if (target.resource && !isUnversionedContextValue(target.resource.contextValue)) {
             return {
                 absolutePath: target.resource.status.absolutePath,
                 kind: target.resource.status.kind,
@@ -2767,7 +2912,7 @@ export class SvnRepositoryManager implements vscode.Disposable {
         const repositoryPath = target.repository.resolveRepositoryPath(target.uri.fsPath);
         const targetKind =
             nodeInfo?.kind ??
-            (target.resource && target.resource.contextValue !== "svn-unversioned"
+            (target.resource && !isUnversionedContextValue(target.resource.contextValue)
                 ? target.resource.status.kind
                 : undefined);
 

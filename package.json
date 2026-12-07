@@ -237,6 +237,21 @@
         "icon": "$(trash)"
       },
       {
+        "command": "svn-tree.add-unversioned-root-folder",
+        "title": "%command.addUnversionedRootFolder.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "svn-tree.delete-unversioned-root-folder",
+        "title": "%command.deleteUnversionedRootFolder.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "svn-tree.ignore-unversioned-root-folder",
+        "title": "%command.ignoreUnversionedRootFolder.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "svn-tree.rename-path",
         "title": "%command.renamePath.title%",
         "category": "%command.category%"
@@ -742,12 +757,12 @@
         },
         {
           "command": "svn-tree.add-resource",
-          "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned",
+          "when": "scmProvider == svn-tree && (scmResourceState == svn-unversioned || scmResourceState == svn-unversioned-nested)",
           "group": "inline@2"
         },
         {
           "command": "svn-tree.delete-resource",
-          "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned",
+          "when": "scmProvider == svn-tree && (scmResourceState == svn-unversioned || scmResourceState == svn-unversioned-nested)",
           "group": "inline@3"
         },
         {
@@ -767,12 +782,12 @@
         },
         {
           "command": "svn-tree.delete-resource",
-          "when": "scmProvider == svn-tree && (scmResourceState == svn-change || scmResourceState == svn-unversioned)",
+          "when": "scmProvider == svn-tree && (scmResourceState == svn-change || scmResourceState == svn-unversioned || scmResourceState == svn-unversioned-nested)",
           "group": "1_primary@5"
         },
         {
           "command": "svn-tree.rename-path",
-          "when": "scmProvider == svn-tree && (scmResourceState == svn-change || scmResourceState == svn-conflict || scmResourceState == svn-unversioned)",
+          "when": "scmProvider == svn-tree && (scmResourceState == svn-change || scmResourceState == svn-conflict || scmResourceState == svn-unversioned || scmResourceState == svn-unversioned-nested)",
           "group": "1_primary@2"
         },
         {
@@ -794,6 +809,21 @@
           "command": "svn-tree.ignore-resource",
           "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned",
           "group": "1_primary@4"
+        },
+        {
+          "command": "svn-tree.add-unversioned-root-folder",
+          "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned-nested",
+          "group": "6_unversioned_root@1"
+        },
+        {
+          "command": "svn-tree.ignore-unversioned-root-folder",
+          "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned-nested",
+          "group": "6_unversioned_root@2"
+        },
+        {
+          "command": "svn-tree.delete-unversioned-root-folder",
+          "when": "scmProvider == svn-tree && scmResourceState == svn-unversioned-nested",
+          "group": "6_unversioned_root@3"
         },
         {
           "command": "svn-tree.edit-ignore",
@@ -978,6 +1008,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "svn-tree.add-unversioned-root-folder",
+          "when": "false"
+        },
+        {
+          "command": "svn-tree.delete-unversioned-root-folder",
+          "when": "false"
+        },
+        {
+          "command": "svn-tree.ignore-unversioned-root-folder",
+          "when": "false"
+        },
         {
           "command": "svn-tree.reveal-in-finder",
           "when": "isMac"

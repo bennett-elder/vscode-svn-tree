@@ -15,6 +15,8 @@ export type SvnWorkingCopyStatus =
     | "replaced"
     | "unversioned";
 
+export type SvnPropertyStatus = "conflicted" | "modified" | "none" | "normal";
+
 export type SvnRepositoryStatus = "added" | "deleted" | "modified" | "none" | "replaced";
 export type SvnDepth = "empty" | "files" | "immediates" | "infinity" | "exclude";
 export type SvnCheckoutDepth = Exclude<SvnDepth, "exclude">;
@@ -68,6 +70,20 @@ export interface SvnStatusEntry {
     relativePath: string;
     kind: SvnNodeKind;
     wcStatus: SvnWorkingCopyStatus;
+    /** Status of the node's properties (svn status "props" attribute). */
+    propStatus?: SvnPropertyStatus;
+    /** On an unversioned folder: its contents hit the listing limit and are cut short. */
+    unversionedContentsTruncated?: boolean;
+    /**
+     * On an entry listed from inside an unversioned folder: that folder's path
+     * (the one `svn status` reported). Whole-folder actions use it.
+     */
+    unversionedRoot?: string;
+    /**
+     * On an unversioned folder kept as a row because nothing inside it is
+     * listed: whether it is empty or everything in it matches an ignore pattern.
+     */
+    unversionedFolderContents?: "empty" | "all-ignored";
     changelist?: string;
     conflictArtifact?: boolean;
     reposStatus?: SvnRepositoryStatus;

@@ -1,5 +1,6 @@
 import type { RuntimeI18n } from "../i18n";
 import type { SvnStatusEntry, SvnWorkingCopyStatus } from "../svn/svn-types";
+import { getEffectiveWcStatus } from "./svn-repository-status-utils";
 
 export interface CommitQuickPickItemData {
     readonly label: string;
@@ -24,11 +25,14 @@ export function isCommittableStatus(status: SvnWorkingCopyStatus): boolean {
 
 export function buildCommitQuickPickItems(
     i18n: Pick<RuntimeI18n, "formatNodeKind" | "formatSvnStatus">,
-    statuses: readonly Pick<SvnStatusEntry, "absolutePath" | "kind" | "relativePath" | "wcStatus">[]
+    statuses: readonly Pick<
+        SvnStatusEntry,
+        "absolutePath" | "kind" | "relativePath" | "wcStatus" | "propStatus"
+    >[]
 ): CommitQuickPickItemData[] {
     return statuses.map((status) => ({
         label: status.relativePath,
-        description: i18n.formatSvnStatus(status.wcStatus),
+        description: i18n.formatSvnStatus(getEffectiveWcStatus(status)),
         ...(status.kind === "unknown" ? {} : { detail: i18n.formatNodeKind(status.kind) }),
         picked: true,
         absolutePath: status.absolutePath,

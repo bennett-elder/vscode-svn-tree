@@ -108,7 +108,11 @@ import {
     encodePropertyValue,
 } from "./svn-property-utils";
 import { buildBlameOutputLines, buildBlamePreviewContent } from "./svn-output-formatters";
-import { partitionStatusEntries } from "./svn-repository-status-utils";
+import {
+    getEffectiveWcStatus,
+    hasPropertyChanges,
+    partitionStatusEntries,
+} from "./svn-repository-status-utils";
 import { ScmResource } from "./scm-resource";
 import { deriveCheckoutDestinationName, deriveImportSourceFolderName } from "./svn-checkout-utils";
 import { SvnInspectorPanel } from "./svn-inspector-panel";
@@ -736,7 +740,13 @@ export class SvnRepository implements vscode.Disposable {
     }
 
     public getUnversionedPaths(): string[] {
-        return this.getResourcePaths(this.unversionedGroup.resourceStates);
+        // Entries listed from inside an unversioned folder stand in for that
+        // folder: "add all" / "delete all" act on the folder itself, as svn
+        // reports it, rather than on (possibly hundreds of) individual paths.
+        const paths = this.getResources(this.unversionedGroup.resourceStates).map(
+            (resource) => resource.status.unversionedRoot ?? resource.status.absolutePath
+        );
+        return [...new Set(paths)];
     }
 
     public async ignoreWorkingCopyPath(targetPath: string): Promise<void> {
@@ -921,7 +931,8 @@ export class SvnRepository implements vscode.Disposable {
     private getCommittableResources(): ScmResource[] {
         return this.changesGroup.resourceStates.filter(
             (resource): resource is ScmResource =>
-                resource instanceof ScmResource && isCommittableStatus(resource.status.wcStatus)
+                resource instanceof ScmResource &&
+                isCommittableStatus(getEffectiveWcStatus(resource.status))
         );
     }
 
@@ -2685,8 +2696,27 @@ export class SvnRepository implements vscode.Disposable {
             return;
         }
 
-        if (resource.status.wcStatus === "unversioned") {
+        const status = resource.status;
+        const isDirectory = status.kind === "dir";
+
+        // Folders have no text to diff, and a file whose only change is to its
+        // properties would show two identical sides: show the properties instead.
+        // A folder without property changes has nothing to compare (its row has
+        // no click command; see ScmResource).
+        if (isDirectory) {
+            if (hasPropertyChanges(status)) {
+                await this.openPropertyDiff(status);
+            }
+            return;
+        }
+
+        if (status.wcStatus === "unversioned") {
             await vscode.window.showTextDocument(resource.resourceUri, { preview: true });
+            return;
+        }
+
+        if (status.wcStatus === "normal") {
+            await this.openPropertyDiff(status);
             return;
         }
 
@@ -2716,6 +2746,40 @@ export class SvnRepository implements vscode.Disposable {
             leftUri,
             rightUri,
             `${resource.status.relativePath} (${this.i18n.formatSvnStatus(resource.status.wcStatus)})`
+        );
+    }
+
+    private async openPropertyDiff(status: SvnStatusEntry): Promise<void> {
+        const propertiesLabel = this.i18n.t("labelProperties");
+        const emptyUri = (label: string) =>
+            this.contentProvider.createUri({
+                label: `${status.relativePath} ${propertiesLabel} (${label})`,
+                source: "empty",
+            });
+
+        const leftUri =
+            status.wcStatus === "added"
+                ? emptyUri(this.i18n.t("labelEmpty"))
+                : this.contentProvider.createUri({
+                      label: `${status.relativePath} ${propertiesLabel} (${this.i18n.t("labelBase")})`,
+                      source: "props",
+                      target: status.absolutePath,
+                      revision: "BASE",
+                  });
+        const rightUri =
+            status.wcStatus === "deleted" || status.wcStatus === "missing"
+                ? emptyUri(this.i18n.t("labelWorkingTreeMissing"))
+                : this.contentProvider.createUri({
+                      label: `${status.relativePath} ${propertiesLabel} (${this.i18n.t("labelWorkingCopy")})`,
+                      source: "props",
+                      target: status.absolutePath,
+                  });
+
+        await vscode.commands.executeCommand(
+            "vscode.diff",
+            leftUri,
+            rightUri,
+            `${status.relativePath} ${propertiesLabel} (${this.i18n.formatSvnStatus(getEffectiveWcStatus(status))})`
         );
     }
 
